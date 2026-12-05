@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SQL Genie</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --border: #2a3038;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #3fb950;
+    --danger: #f85149;
+    --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    margin: 0;
+    padding: 40px 20px;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+  .input-row { display: flex; gap: 10px; }
+  input[type=text] {
+    flex: 1;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 15px;
+  }
+  button {
+    background: var(--accent);
+    color: #04140a;
+    border: none;
+    padding: 12px 20px;
+    border-radius: 8px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+    margin-top: 20px;
+  }
+  .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
+  pre {
+    font-family: var(--mono);
+    font-size: 13px;
+    background: #0a0d12;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    overflow-x: auto;
+    margin: 0;
+  }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; }
+  .status-ok { color: var(--accent); }
+  .status-fail { color: var(--danger); }
+  .trace-item { font-family: var(--mono); font-size: 12px; color: var(--muted); padding: 4px 0; }
+  .examples { margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .examples span { cursor: pointer; text-decoration: underline; margin-right: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SQL Genie</h1>
+  <div class="sub">Ask a question about the sample company database (customers, products, orders).</div>
+
+  <div class="input-row">
+    <input type="text" id="question" placeholder="e.g. How many orders were placed by customers in Germany?">
+    <button id="askBtn" onclick="ask()">Ask</button>
+  </div>
+  <div class="examples">
+    Try:
+    <span onclick="fill(this)">Total revenue by country</span>
+    <span onclick="fill(this)">Which product sold the most units?</span>
+    <span onclick="fill(this)">List all customers who never placed an order</span>
+  </div>
+
+  <div id="result"></div>
+</div>
+
+<script>
+function fill(el) {
+  document.getElementById('question').value = el.textContent;
+}
+
+async function ask() {
+  const question = document.getElementById('question').value.trim();
+  if (!question) return;
+  const btn = document.getElementById('askBtn');
+  const resultDiv = document.getElementById('result');
+  btn.disabled = true;
+  btn.textContent = "Thinking...";
+  resultDiv.innerHTML = "";
+
+  try {
+    const res = await fetch('/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question })
+    });
+    const data = await res.json();
+    render(data);
+  } catch (e) {
+    resultDiv.innerHTML = `<div class="card"><span class="status-fail">Request failed: ${e}</span></div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Ask";
+  }
+}
+
+function render(data) {
+  const resultDiv = document.getElementById('result');
+  let html = '';
+
+  html += `<div class="card">
+    <div class="label">Status</div>
+    <div class="${data.success ? 'status-ok' : 'status-fail'}">${data.success ? 'Success' : 'Failed'} — ${data.message}</div>
+  </div>`;
+
+  if (data.sql) {
+    html += `<div class="card">
+      <div class="label">Generated SQL</div>
+      <pre>${escapeHtml(data.sql)}</pre>
+    </div>`;
+  }
+
+  if (data.success && data.rows && data.rows.length) {
+    let table = '<table><thead><tr>';
+    data.columns.forEach(c => table += `<th>${c}</th>`);
+    table += '</tr></thead><tbody>';
+    data.rows.forEach(row => {
+      table += '<tr>' + row.map(v => `<td>${v}</td>`).join('') + '</tr>';
+    });
+    table += '</tbody></table>';
+    html += `<div class="card"><div class="label">Results (${data.rows.length} rows)</div>${table}</div>`;
+  }
+
+  if (data.trace) {
+    let traceHtml = data.trace.map(t => `<div class="trace-item">→ ${t.step} (attempt ${t.attempt ?? 0}): ${JSON.stringify(t)}</div>`).join('');
+    html += `<div class="card"><div class="label">Pipeline trace</div>${traceHtml}</div>`;
+  }
+
+  resultDiv.innerHTML = html;
+}
+
+function escapeHtml(str) {
+  return str.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+}
+
+document.getElementById('question').addEventListener('keydown', e => {
+  if (e.key === 'Enter') ask();
+});
+</script>
+</body>
+</html>
